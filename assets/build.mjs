@@ -2,7 +2,7 @@
 // The scene is a port of the ascii-space mod's shader (same hash, noise, planet,
 // ring, moon, comet, stars and nebula), drawn as rows of monospace text.
 // Run: node assets/build.mjs  → rewrites banner.svg and footer.svg next to this file
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, readFileSync } from 'node:fs';
 
 // ---------- hash + noise (same as the shader) ----------
 const u32 = (x) => x >>> 0;
@@ -189,7 +189,7 @@ function picture(S, { overlay = '', panel = null, label }) {
   const diskCells = [];
   for (let cy = 0; cy < ROWS; cy++) for (let cx = 0; cx < COLS; cx++) {
     const f = field(cx, cy);
-    const dim = inPanel(cx, cy) ? 0.22 : 1;
+    const dim = inPanel(cx, cy) ? (panel.dim ?? 0.22) : 1;
     if (S.hole && Math.hypot((cx + 0.5) * CW - S.hole[0], (cy + 0.5) * CH - S.hole[1]) < 24 + 70) { diskCells.push([cx, cy, dim]); continue; }
     if (f[2] === 'star') {
       if (!stars.has(f[3])) stars.set(f[3], { g: f[4], cells: new Map() });
@@ -236,7 +236,7 @@ function picture(S, { overlay = '', panel = null, label }) {
   body += comet;
 
   let pane = '';
-  if (panel) pane = `<rect x="${panel.x}" y="${panel.y}" width="${panel.w}" height="${panel.h}" rx="10" fill="#0b0b0c" fill-opacity=".55" stroke="#2a2a2d"/>`;
+  if (panel && !panel.ascii) pane = `<rect x="${panel.x}" y="${panel.y}" width="${panel.w}" height="${panel.h}" rx="10" fill="#0b0b0c" fill-opacity=".55" stroke="#2a2a2d"/>`;
 
   const css = `
 text{white-space:pre}
@@ -249,8 +249,15 @@ text{white-space:pre}
 .cur{animation:blink 1.1s steps(1,end) infinite}
 @keyframes blink{0%{opacity:1}50%{opacity:0}}
 .ln{opacity:0;animation:ln 10.5s infinite}
+.ty{animation:ty .01s linear backwards}
+@keyframes ty{from{opacity:0}to{opacity:0}}
+.tp{opacity:0;animation:tp 1s linear 1 none}
+@keyframes tp{0%{opacity:1}100%{opacity:1}}
+.pl{opacity:.55;animation:pl 9s ease-in-out infinite}
+@keyframes pl{0%{opacity:.55}6%{opacity:1}14%{opacity:.55}100%{opacity:.55}}
+.ln:first-child,.fr:first-child{opacity:1}
 @keyframes ln{0%{opacity:0}3%{opacity:1}30%{opacity:1}33.3%{opacity:0}100%{opacity:0}}
-@media (prefers-reduced-motion:reduce){.tw,.fr,.comet,.cur,.ln{animation:none}.fr:first-child{opacity:1}.ln:first-of-type{opacity:1}}
+@media (prefers-reduced-motion:reduce){.tw,.fr,.comet,.cur,.ln,.pl{animation:none}.ty{opacity:1;animation:none}.tp{display:none}.pl{opacity:.8}.fr:first-child{opacity:1}.ln:first-of-type{opacity:1}}
 `;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" xml:space="preserve" role="img" aria-label="${esc(label)}" font-family="${FONT}" font-size="${(CH * 0.9).toFixed(1)}">
 <title>${esc(label)}</title>
@@ -279,19 +286,136 @@ const banner = {
 };
 const P = { x: 56, y: 92, w: 520, h: 236 };
 const lines = ['informatics engineering', 'i build ai agent tooling', 'having fun, always learning'];
-const overlay = `
-<g font-size="15" fill="#989690"><text x="${P.x + 28}" y="${P.y + 42}">~/vallykrie</text><text x="${P.x + P.w - 28}" y="${P.y + 42}" text-anchor="end">[ ascii-space ]</text></g>
-<text x="${P.x + 28}" y="${P.y + 108}" font-size="40" font-weight="600" fill="#ebe9e3">&gt; hi, i'm nathan<tspan class="cur">_</tspan></text>
-<g font-size="19" fill="#bfbdb6">${lines.map((t, i) => `<text class="ln" x="${P.x + 28}" y="${P.y + 158}" style="animation-delay:${(i * 3.5).toFixed(1)}s">$ ${esc(t)}</text>`).join('')}</g>
-<text x="${P.x + 28}" y="${P.y + 206}" font-size="14" fill="#6f6d68">// nathansudiara.com</text>`;
-const out1 = picture(banner, { overlay, panel: P, label: "Hi, I'm Nathan. An ASCII space scene: a ringed planet, a black hole, a moon, twinkling stars and a comet." });
+const overlay = () => frame(P.x, P.y, P.w, P.h, '~/vallykrie') + `
+<text x="${P.x + P.w - 28}" y="${P.y + 42}" font-size="15" fill="#6f6d68" text-anchor="end">[ ascii-space ]</text>
+<text x="${P.x + 28}" y="${P.y + 104}" font-size="40" font-weight="600" fill="#ebe9e3">&gt; hi, i'm nathan<tspan class="cur">_</tspan></text>
+<g font-size="19" fill="#bfbdb6">${lines.map((t, i) => `<text class="ln" x="${P.x + 28}" y="${P.y + 154}" style="animation-delay:${(i * 3.5).toFixed(1)}s">$ ${esc(t)}</text>`).join('')}</g>
+<text x="${P.x + 28}" y="${P.y + 202}" font-size="14" fill="#6f6d68">// nathansudiara.com</text>`;
 
 // ---------- footer ----------
 const footer = { W: 1200, H: 120, CW, CH, band: [0, 1.4, -0.1], seed: 11, calmCenter: 1 };
-const fover = `<text x="600" y="66" text-anchor="middle" font-size="16" fill="#bfbdb6">still learning, still shipping · thanks for stopping by<tspan class="cur" fill="#ebe9e3">_</tspan></text>`;
-const fpanel = { x: 300, y: 36, w: 600, h: 46 };
-const out2 = picture(footer, { overlay: fover, panel: fpanel, label: 'Still learning, still shipping. Thanks for stopping by.' });
 
-writeFileSync(new URL('./banner.svg', import.meta.url), out1);
-writeFileSync(new URL('./footer.svg', import.meta.url), out2);
-console.log('banner', out1.length, 'bytes; footer', out2.length, 'bytes');
+
+// ---------- shared pieces for the panels ----------
+const ICONS = JSON.parse(readFileSync(new URL('./icons.json', import.meta.url), 'utf8'));
+const DIM = '#4a4946', MUTED = '#6f6d68', GREY = '#989690', SOFT = '#bfbdb6', BRIGHT = '#ebe9e3';
+function icon(slug, x, y, size, attrs = '') {
+  const ic = ICONS[slug];
+  const vb = ic.viewBox.split(' ').map(Number);
+  return `<g transform="translate(${x} ${y}) scale(${(size / vb[2]).toFixed(4)})"${attrs}>${ic.d.map((d) => `<path d="${d}"/>`).join('')}</g>`;
+}
+// An ASCII box: +-- title ---+, | sides |, +------+  (fw = character width of the frame font)
+function frame(x, y, w, h, title = '', { fw = 9, fs = 15, step = 13.5, color = DIM, tcolor = GREY } = {}) {
+  const cols = Math.round(w / fw);
+  const head = title ? `+-- ${title} ` : '+';
+  const top = head + '-'.repeat(Math.max(0, cols - head.length - 1)) + '+';
+  const bot = '+' + '-'.repeat(cols - 2) + '+';
+  let o = `<g font-size="${fs}" fill="${color}">`;
+  o += `<text x="${x}" y="${y}" textLength="${cols * fw}" lengthAdjust="spacing">${title ? `+-- <tspan fill="${tcolor}">${esc(title)}</tspan> ${'-'.repeat(Math.max(0, cols - head.length - 1))}+` : esc(top)}</text>`;
+  for (let yy = y + step; yy < y + h - step * 0.5; yy += step) {
+    o += `<text x="${x}" y="${yy.toFixed(1)}">|</text><text x="${x + (cols - 1) * fw}" y="${yy.toFixed(1)}">|</text>`;
+  }
+  o += `<text x="${x}" y="${y + h}" textLength="${cols * fw}" lengthAdjust="spacing">${esc(bot)}</text></g>`;
+  return o;
+}
+// Text that types itself out once. Each prefix ("$", "$ w", "$ wh"...) is its own <text>,
+// shown only for its moment; the full text then stays. (Animating opacity on <tspan>
+// is not repainted reliably, so only whole <text> elements are animated.)
+function typed(text, x, y, start, attrs = '', cps = 18) {
+  let svg = '';
+  const n = text.length;
+  for (let k = 1; k < n; k++) {
+    if (text[k - 1] === ' ') continue; // a prefix ending in a space looks like the one before it
+    const t0 = start + (k - 1) / cps;
+    let k2 = k + 1; while (k2 < n && text[k2 - 1] === ' ') k2++;
+    const t1 = start + (k2 - 1) / cps;
+    svg += `<text class="tp" x="${x}" y="${y}"${attrs} style="animation-delay:${t0.toFixed(2)}s;animation-duration:${(t1 - t0).toFixed(2)}s">${esc(text.slice(0, k))}</text>`;
+  }
+  const end = start + (n - 1) / cps;
+  svg += `<text class="ty" x="${x}" y="${y}"${attrs} style="animation-delay:${end.toFixed(2)}s">${esc(text)}</text>`;
+  return { svg, end };
+}
+const appear = (text, x, y, at, attrs = '') => `<text class="ty" x="${x}" y="${y}"${attrs} style="animation-delay:${at.toFixed(2)}s">${esc(text)}</text>`;
+const sky = (W, H, seed, extra = {}) => ({ W, H, CW, CH, band: [0.2, 1, 0.9], seed, calmCenter: 0, ...extra });
+
+// ---------- link buttons ----------
+const BUTTONS = [
+  ['portfolio', 'vercel', 'portfolio'],
+  ['instagram', 'instagram', 'instagram'],
+  ['discord', 'discord', 'discord'],
+  ['linkedin', 'linkedin', 'linkedin'],
+];
+const buttonSvgs = BUTTONS.map(([file, slug, label], i) => {
+  const W = 288, H = 66;
+  const ov = frame(8, 16, 272, 40, '', { fs: 15 }) +
+    `<g fill="${SOFT}">${icon(slug, 30, 22, 22)}</g>` +
+    `<text x="66" y="40" font-size="18" fill="${BRIGHT}">&gt; ${label}</text>` +
+    `<text x="258" y="40" font-size="16" fill="${GREY}" text-anchor="end">-&gt;<tspan class="cur" style="animation-delay:${(i * 0.27).toFixed(2)}s">_</tspan></text>`;
+  return [file, picture(sky(W, H, 20 + i), { overlay: ov, panel: { x: 8, y: 8, w: 272, h: 50, ascii: true, dim: 0.3 }, label: `${label}` })];
+});
+
+// ---------- whoami ----------
+let who;
+{
+  const W = 1200, H = 236, x = 76;
+  const c1 = typed('$ whoami', x, 74, 0.6, ` font-size="20" fill="${BRIGHT}"`);
+  const out = ['nathan · informatics engineering', 'i build ai agent tooling', 'status: having fun, always learning'];
+  let o = frame(40, 34, 1120, 180, '~/vallykrie') + c1.svg;
+  out.forEach((t, i) => { o += appear(t, x, 110 + i * 30, c1.end + 0.35 + i * 0.25, ` font-size="19" fill="${SOFT}"`); });
+  const lastAt = c1.end + 0.35 + out.length * 0.25 + 0.2;
+  o += `<text class="ty" x="${x}" y="${110 + out.length * 30 + 6}" font-size="19" fill="${GREY}" style="animation-delay:${lastAt.toFixed(2)}s">$ </text><text class="ty" x="${x + 23}" y="${110 + out.length * 30 + 6}" font-size="19" fill="${BRIGHT}" style="animation-delay:${lastAt.toFixed(2)}s"><tspan class="cur">_</tspan></text>`;
+  who = picture(sky(W, H, 31, { moon: [1010, 120, 40] }), {
+    overlay: o, panel: { x: 40, y: 34, w: 760, h: 180, ascii: true, dim: 0.25 },
+    label: 'whoami: nathan, informatics engineering. I build AI agent tooling. Status: having fun, always learning.',
+  });
+}
+
+// ---------- toolbox ----------
+let tool;
+{
+  const groups = [
+    ['languages/', [['typescript', 'typescript'], ['javascript', 'javascript'], ['python', 'python'], ['swift', 'swift'], ['openjdk', 'java'], ['kotlin', 'kotlin'], ['go', 'go'], ['dotnet', 'c#/.net'], ['gnubash', 'bash']]],
+    ['frontend+design/', [['react', 'react'], ['nextdotjs', 'next.js'], ['tailwindcss', 'tailwind'], ['threedotjs', 'three.js'], ['greensock', 'gsap'], ['html5', 'html5'], ['css', 'css'], ['figma', 'figma']]],
+    ['data+mobile+infra/', [['jupyter', 'jupyter'], ['pandas', 'pandas'], ['tensorflow', 'tensorflow'], ['fastapi', 'fastapi'], ['redis', 'redis'], ['mongodb', 'mongodb'], ['docker', 'docker'], ['unity', 'unity'], ['vercel', 'vercel'], ['git', 'git']]],
+  ];
+  const W = 1200, H = 520, x0 = 76, stepX = 104;
+  let o = frame(40, 34, 1120, 466, '~/toolbox');
+  o += typed('$ ls ~/toolbox', x0, 74, 0.4, ` font-size="20" fill="${BRIGHT}"`).svg;
+  let n = 0; const total = groups.reduce((a, g) => a + g[1].length, 0);
+  groups.forEach(([name, items], gi) => {
+    const gy = 120 + gi * 128;
+    o += `<text x="${x0}" y="${gy}" font-size="15" fill="${GREY}">${esc(name)}</text>`;
+    items.forEach(([slug, label], i) => {
+      const cx = x0 + 22 + i * stepX;
+      const delay = (n / total) * 9; n++;
+      o += `<g class="pl" style="animation-delay:${delay.toFixed(2)}s">` +
+        `<g fill="${SOFT}">${icon(slug, cx - 18, gy + 16, 36)}</g>` +
+        `<text x="${cx}" y="${gy + 74}" font-size="12.5" fill="${GREY}" text-anchor="middle">${esc(label)}</text></g>`;
+    });
+  });
+  tool = picture(sky(W, H, 47), { overlay: o, panel: { x: 40, y: 34, w: 1120, h: 466, ascii: true, dim: 0.25 }, label: 'Toolbox. Languages: TypeScript, JavaScript, Python, Swift, Java, Kotlin, Go, C#/.NET, Bash. Frontend and design: React, Next.js, Tailwind CSS, Three.js, GSAP, HTML5, CSS, Figma. Data, mobile and infra: Jupyter, pandas, TensorFlow, FastAPI, Redis, MongoDB, Docker, Unity, Vercel, Git.' });
+}
+
+// ---------- latest ----------
+let latest;
+{
+  const W = 1200, H = 226, x = 76;
+  let o = frame(40, 34, 1120, 170, '~/latest.txt');
+  o += `<text x="${x}" y="74" font-size="17" fill="${GREY}">$ cat ~/latest.txt</text>`;
+  o += `<text x="${x}" y="116" font-size="28" font-weight="600" fill="${BRIGHT}">claude-ascii-space<tspan class="cur">_</tspan></text>`;
+  o += `<text x="${x}" y="148" font-size="17" fill="${SOFT}">the theme on this page, as a background mod for the claude desktop app</text>`;
+  o += `<text x="${x}" y="180" font-size="15" fill="${MUTED}">-&gt; github.com/Vallykrie/claude-ascii-space</text>`;
+  latest = picture(sky(W, H, 53, { hole: [1000, 113] }), {
+    overlay: o, panel: { x: 40, y: 34, w: 820, h: 170, ascii: true, dim: 0.22 },
+    label: 'Latest: claude-ascii-space, the theme on this page, as a background mod for the Claude desktop app.',
+  });
+}
+
+const out1 = picture(banner, { overlay: overlay(), panel: { ...P, ascii: true, dim: 0.2 }, label: "Hi, I'm Nathan. An ASCII space scene: a ringed planet, a black hole, a moon, twinkling stars and a comet." });
+const fpanel = { x: 300, y: 32, w: 600, h: 54 };
+const fover = frame(fpanel.x, fpanel.y, fpanel.w, fpanel.h) + `<text x="600" y="66" text-anchor="middle" font-size="16" fill="#bfbdb6">still learning, still shipping · thanks for stopping by<tspan class="cur" fill="#ebe9e3">_</tspan></text>`;
+const out2 = picture(footer, { overlay: fover, panel: { ...fpanel, ascii: true, dim: 0.2 }, label: 'Still learning, still shipping. Thanks for stopping by.' });
+
+const OUT = { 'banner.svg': out1, 'footer.svg': out2, 'whoami.svg': who, 'toolbox.svg': tool, 'latest.svg': latest };
+for (const [f, svg] of buttonSvgs) OUT[`btn-${f}.svg`] = svg;
+for (const [f, svg] of Object.entries(OUT)) { writeFileSync(new URL(`./${f}`, import.meta.url), svg); console.log(f.padEnd(18), svg.length, 'bytes'); }
