@@ -175,7 +175,7 @@ function rows(S, cells, attrs = '') {
   return out;
 }
 
-function picture(S, { overlay = '', panel = null, label }) {
+function picture(S, { overlay = '', panel = null, label, css: extraCss = '' }) {
   const { W, H, CW, CH } = S;
   const COLS = Math.ceil(W / CW), ROWS = Math.ceil(H / CH);
   S.ROWS = ROWS;
@@ -257,7 +257,8 @@ text{white-space:pre}
 @keyframes pl{0%{opacity:.55}6%{opacity:1}14%{opacity:.55}100%{opacity:.55}}
 .ln:first-child,.fr:first-child{opacity:1}
 @keyframes ln{0%{opacity:0}3%{opacity:1}30%{opacity:1}33.3%{opacity:0}100%{opacity:0}}
-@media (prefers-reduced-motion:reduce){.tw,.fr,.comet,.cur,.ln,.pl{animation:none}.ty{opacity:1;animation:none}.tp{display:none}.pl{opacity:.8}.fr:first-child{opacity:1}.ln:first-of-type{opacity:1}}
+${extraCss}
+@media (prefers-reduced-motion:reduce){.tw,.fr,.comet,.cur,.ln,.pl,.wl,.mf,.wf,.rk{animation:none}.ty{opacity:1;animation:none}.tp{display:none}.pl{opacity:.8}.fr:first-child{opacity:1}.ln:first-of-type{opacity:1}}
 `;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" xml:space="preserve" role="img" aria-label="${esc(label)}" font-family="${FONT}" font-size="${(CH * 0.9).toFixed(1)}">
 <title>${esc(label)}</title>
@@ -304,19 +305,58 @@ function icon(slug, x, y, size, attrs = '') {
   const vb = ic.viewBox.split(' ').map(Number);
   return `<g transform="translate(${x} ${y}) scale(${(size / vb[2]).toFixed(4)})"${attrs}>${ic.d.map((d) => `<path d="${d}"/>`).join('')}</g>`;
 }
+// x positions for n characters on a fixed grid (explicit per-glyph x works the same in every browser)
+const xs = (x, n, fw) => Array.from({ length: n }, (_, i) => +(x + i * fw).toFixed(1)).join(' ');
+const gridText = (str, x, y, fw, attrs = '') => `<text x="${xs(x, str.length, fw)}" y="${y}"${attrs}>${esc(str)}</text>`;
 // An ASCII box: +-- title ---+, | sides |, +------+  (fw = character width of the frame font)
 function frame(x, y, w, h, title = '', { fw = 9, fs = 15, step = 13.5, color = DIM, tcolor = GREY } = {}) {
   const cols = Math.round(w / fw);
-  const head = title ? `+-- ${title} ` : '+';
-  const top = head + '-'.repeat(Math.max(0, cols - head.length - 1)) + '+';
-  const bot = '+' + '-'.repeat(cols - 2) + '+';
   let o = `<g font-size="${fs}" fill="${color}">`;
-  o += `<text x="${x}" y="${y}" textLength="${cols * fw}" lengthAdjust="spacing">${title ? `+-- <tspan fill="${tcolor}">${esc(title)}</tspan> ${'-'.repeat(Math.max(0, cols - head.length - 1))}+` : esc(top)}</text>`;
+  if (title) {
+    const lead = '+-- ', rest = ' ' + '-'.repeat(Math.max(0, cols - lead.length - title.length - 2)) + '+';
+    o += gridText(lead, x, y, fw) + gridText(title, x + lead.length * fw, y, fw, ` fill="${tcolor}"`) + gridText(rest, x + (lead.length + title.length) * fw, y, fw);
+  } else o += gridText('+' + '-'.repeat(cols - 2) + '+', x, y, fw);
   for (let yy = y + step; yy < y + h - step * 0.5; yy += step) {
     o += `<text x="${x}" y="${yy.toFixed(1)}">|</text><text x="${x + (cols - 1) * fw}" y="${yy.toFixed(1)}">|</text>`;
   }
-  o += `<text x="${x}" y="${y + h}" textLength="${cols * fw}" lengthAdjust="spacing">${esc(bot)}</text></g>`;
+  o += gridText('+' + '-'.repeat(cols - 2) + '+', x, y + h, fw) + '</g>';
   return o;
+}
+// Looping timelines: each element is visible only in its window [t0, t1) of a period T.
+// `base` elements stay visible where animation never runs (static renderers, reduced motion).
+function timeline(T) {
+  let css = '', n = 0;
+  const pct = (t) => Math.min(100, Math.max(0, (t / T) * 100)).toFixed(3);
+  return {
+    get css() { return css; },
+    attr(t0, t1, base = false) {
+      const id = `w${n++}`;
+      const p0 = +pct(t0), p1 = +pct(t1);
+      css += `@keyframes ${id}{0%{opacity:${p0 <= 0 ? 1 : 0}}${p0 > 0 ? `${(p0 - 0.001).toFixed(3)}%{opacity:0}${p0}%{opacity:1}` : ''}${(p1 - 0.001).toFixed(3)}%{opacity:1}${p1 < 100 ? `${p1}%{opacity:0}100%{opacity:0}` : ''}}\n`;
+      return ` class="wl" style="${base ? '' : 'opacity:0;'}animation:${id} ${T}s linear infinite"`;
+    },
+  };
+}
+// a command typed out within a looping timeline; returns the svg and the time typing ended
+function typeLoop(tl, text, x, y, start, stop, attrs = '', cps = 16, base = false) {
+  let svg = '';
+  const n = text.length;
+  for (let k = 1; k < n; k++) {
+    if (text[k - 1] === ' ') continue;
+    const t0 = start + (k - 1) / cps;
+    let k2 = k + 1; while (k2 < n && text[k2 - 1] === ' ') k2++;
+    svg += `<text${tl.attr(t0, start + (k2 - 1) / cps)} x="${x}" y="${y}"${attrs}>${esc(text.slice(0, k))}</text>`;
+  }
+  const end = start + (n - 1) / cps;
+  svg += `<text${tl.attr(end, stop, base)} x="${x}" y="${y}"${attrs}>${esc(text)}</text>`;
+  return { svg, end };
+}
+// N frames shown in turn over T seconds
+function frames(list, T, name) {
+  const N = list.length, step = (100 / N).toFixed(4);
+  const css = `.${name}{opacity:0;animation:${name} ${T}s steps(1,end) infinite}.${name}:first-child{opacity:1}@keyframes ${name}{0%{opacity:1}${step}%{opacity:0}100%{opacity:0}}\n`;
+  const svg = `<g>${list.map((f, k) => `<g class="${name}" style="animation-delay:${(-(N - k) * T / N).toFixed(3)}s">${f}</g>`).join('')}</g>`;
+  return { svg, css };
 }
 // Text that types itself out once. Each prefix ("$", "$ w", "$ wh"...) is its own <text>,
 // shown only for its moment; the full text then stays. (Animating opacity on <tspan>
@@ -354,61 +394,147 @@ const buttonSvgs = BUTTONS.map(([file, slug, label], i) => {
   return [file, picture(sky(W, H, 20 + i), { overlay: ov, panel: { x: 8, y: 8, w: 272, h: 50, ascii: true, dim: 0.3 }, label: `${label}` })];
 });
 
-// ---------- whoami ----------
+// ---------- whoami: a looping terminal + a rotating ASCII moon ----------
+// A sphere whose surface turns: N frames, light fixed from the upper left.
+function spinMoon(W, H, Cx, CyDown, R, N, T) {
+  const ROWS = Math.ceil(H / CH), S = { CW, CH, ROWS }, Cy = H - CyDown;
+  const list = [];
+  for (let k = 0; k < N; k++) {
+    const cells = new Map(), ph = (2 * Math.PI * k) / N;
+    for (let cy = Math.floor((Cy - R) / CH) - 1; cy <= Math.ceil((Cy + R) / CH) + 1; cy++) {
+      for (let cx = Math.floor((Cx - R) / CW) - 1; cx <= Math.ceil((Cx + R) / CW) + 1; cx++) {
+        const bx = ((cx + 0.5) * CW - Cx) / R, by = ((cy + 0.5) * CH - Cy) / R, r2 = bx * bx + by * by;
+        if (r2 >= 1) continue;
+        const nz = Math.sqrt(1 - r2), lon = Math.atan2(bx, nz) + ph, lat = Math.asin(by);
+        const tx = noise(Math.cos(lon) * 1.7 + 9, Math.sin(lon) * 1.7 + 9 + lat * 2.4);
+        const cr = noise(Math.cos(lon) * 4.2 + 2, Math.sin(lon) * 4.2 + 2 + lat * 5.5);
+        let l = smooth(-0.15, 0.95, dot3([bx, by, nz], L)) * (0.55 + 0.9 * (tx - 0.35));
+        if (cr > 0.66) l *= 0.45;
+        l = clamp(Math.max(l, r2 > 0.8 ? 0.11 : 0.07), 0, 1);
+        const dith = lo(mixr(cx, cy)) - 0.5;
+        cells.set(`${cx},${cy}`, ramp(l + dith * 0.06, 0.18 + 0.8 * l));
+      }
+    }
+    list.push(rows(S, cells));
+  }
+  return frames(list, T, 'mf');
+}
+
 let who;
 {
-  const W = 1200, H = 236, x = 76;
-  const c1 = typed('$ whoami', x, 74, 0.6, ` font-size="20" fill="${BRIGHT}"`);
-  const out = ['nathan · informatics engineering', 'i build ai agent tooling', 'status: having fun, always learning'];
-  let o = frame(40, 34, 1120, 180, '~/vallykrie') + c1.svg;
-  out.forEach((t, i) => { o += appear(t, x, 110 + i * 30, c1.end + 0.35 + i * 0.25, ` font-size="19" fill="${SOFT}"`); });
-  const lastAt = c1.end + 0.35 + out.length * 0.25 + 0.2;
-  o += `<text class="ty" x="${x}" y="${110 + out.length * 30 + 6}" font-size="19" fill="${GREY}" style="animation-delay:${lastAt.toFixed(2)}s">$ </text><text class="ty" x="${x + 23}" y="${110 + out.length * 30 + 6}" font-size="19" fill="${BRIGHT}" style="animation-delay:${lastAt.toFixed(2)}s"><tspan class="cur">_</tspan></text>`;
-  who = picture(sky(W, H, 31, { moon: [1010, 120, 40] }), {
-    overlay: o, panel: { x: 40, y: 34, w: 760, h: 180, ascii: true, dim: 0.25 },
-    label: 'whoami: nathan, informatics engineering. I build AI agent tooling. Status: having fun, always learning.',
+  const W = 1200, H = 236, x = 76, T = 24, SCENE = 8;
+  const tl = timeline(T);
+  const scenes = [
+    ['$ whoami', ['nathan · informatics engineering', 'i build ai agent tooling', 'status: having fun, always learning']],
+    ['$ cat now.txt', ['building the notch: the macbook notch as a home for ai agents', 'thesis: xauusd + machine learning', 'shipping multi-agent plugins for claude code, codex, gemini']],
+    ['$ ls ~/orgs', ['hology-8   mmd-desa-tingal-2025   kecebong-apple-dev', 'quack-fight   gdc-ada-uc   pawsona-m03']],
+  ];
+  let o = frame(40, 34, 1120, 180, '~/vallykrie');
+  scenes.forEach(([cmd, out], si) => {
+    const s0 = si * SCENE, stop = s0 + SCENE - 0.4, base = si === 0;
+    const c = typeLoop(tl, cmd, x, 74, s0 + 0.4, stop, ` font-size="20" fill="${BRIGHT}"`, 14, base);
+    out.forEach((t, i) => { o += `<text${tl.attr(c.end + 0.35 + i * 0.3, stop, base)} x="${x}" y="${110 + i * 30}" font-size="19" fill="${SOFT}">${esc(t)}</text>`; });
+    const pAt = c.end + 0.35 + out.length * 0.3 + 0.2, py = 110 + 3 * 30 + 6;
+    o += c.svg + `<g${tl.attr(pAt, stop, base)}><text x="${x}" y="${py}" font-size="19" fill="${GREY}">$</text><text class="cur" x="${x + 23}" y="${py}" font-size="19" fill="${BRIGHT}">_</text></g>`;
+  });
+  const moon = spinMoon(W, H, 1010, 122, 82, 30, 9);
+  o = moon.svg + o;
+  who = picture(sky(W, H, 31), {
+    overlay: o, css: tl.css + moon.css, panel: { x: 40, y: 34, w: 860, h: 180, ascii: true, dim: 0.25 },
+    label: 'whoami: nathan, informatics engineering. I build AI agent tooling. Status: having fun, always learning. Now: building The Notch; thesis on XAUUSD and machine learning; multi-agent plugins for Claude Code, Codex and Gemini. A rotating ASCII moon.',
   });
 }
 
-// ---------- toolbox ----------
+// ---------- launch: a rocket at warp, with a little launch sequence ----------
+let launch;
+{
+  const W = 1200, H = 250, x = 76, T = 12;
+  const tl = timeline(T);
+  let o = frame(40, 34, 1120, 196, '~/launch');
+  const c = typeLoop(tl, '$ ./launch --next-project', x, 78, 0.3, T - 0.3, ` font-size="20" fill="${BRIGHT}"`, 16, true);
+  o += c.svg;
+  const p0 = c.end + 0.3, dt = 0.14, STEPS = 20;
+  for (let j = 0; j <= STEPS; j++) {
+    const bar = `fueling   [${'#'.repeat(j)}${'.'.repeat(STEPS - j)}] ${String(j * 5).padStart(3)}%`;
+    const t0 = p0 + j * dt, t1 = j === STEPS ? T - 0.3 : p0 + (j + 1) * dt;
+    o += `<text${tl.attr(t0, t1, j === STEPS)} x="${x}" y="118" font-size="18" fill="${SOFT}">${esc(bar)}</text>`;
+  }
+  const pEnd = p0 + (STEPS + 1) * dt;
+  o += `<text${tl.attr(pEnd + 0.3, T - 0.3, true)} x="${x}" y="152" font-size="18" fill="${GREY}">systems   ........................ ok</text>`;
+  o += `<g${tl.attr(pEnd + 0.9, T - 0.3, true)}><text x="${x}" y="194" font-size="22" font-weight="600" fill="${BRIGHT}">&gt; liftoff! see you in orbit</text><text class="cur" x="${x + 382}" y="194" font-size="22" fill="${BRIGHT}">_</text></g>`;
+
+  // warp streaks falling past the rocket (seamless loop: every star moves a whole number of passes)
+  const ROWS = Math.ceil(H / CH), S = { CW, CH, ROWS };
+  const top = 46, bot = 222, left = 790, right = 1146, rx0 = 908, rx1 = 1024, ry0 = 50, ry1 = 200;
+  const stars = Array.from({ length: 64 }, (_, i) => {
+    const h = mixr(i + 400, 17), g = mixr(h >>> 7, 3);
+    return { x: left + (right - left) * lo(h), u: hi(h), v: lo(g) < 0.55 ? 1 : 2, b: 0.35 + 0.6 * hi(g) };
+  });
+  const NF = 14, warp = [];
+  for (let k = 0; k < NF; k++) {
+    const cells = new Map();
+    for (const st of stars) {
+      const yy = top + (((st.u + (k / NF) * st.v) % 1) * (bot - top));
+      const cx = Math.floor(st.x / CW), cyDown = Math.floor(yy / CH);
+      const tail = st.v === 2 ? [[0, 11, st.b], [-1, 2, st.b * 0.6], [-2, 1, st.b * 0.35]] : [[0, 1, st.b * 0.8]];
+      for (const [dy, gl, ink] of tail) {
+        const yd = cyDown + dy, px = (cx + 0.5) * CW, py = (yd + 0.5) * CH;
+        if (py < top || py > bot) continue;
+        if (px > rx0 && px < rx1 && py > ry0 && py < ry1) continue;
+        cells.set(`${cx},${ROWS - 1 - yd}`, [gl, ink]);
+      }
+    }
+    warp.push(rows(S, cells));
+  }
+  const wf = frames(warp, 1.4, 'wf');
+  // the rocket, drawn on an exact character grid
+  const body = ['    /\\    ', '   /  \\   ', '  |    |  ', '  | () |  ', '  |    |  ', '  |    |  ', ' /|    |\\ ', '/_|____|_\\'];
+  const flames = [['   \\/\\/   ', '    **    '], ['   /\\/\\   ', '    ++    '], ['   \\/\\/   ', '    ::    '], ['   /\\/\\   ', '    ..    ']];
+  const fw = 10.8, rx = 966 - 5 * fw, ry = 70, ls = 15;
+  let rocket = `<g font-size="18" fill="${SOFT}">` + body.map((l, i) => gridText(l, rx, ry + i * ls, fw)).join('') + '</g>';
+  const fl = frames(flames.map(([a, b]) => `<g font-size="18">${gridText(a, rx, ry + 8 * ls, fw, ` fill="${GREY}"`)}${gridText(b, rx, ry + 9 * ls, fw, ` fill="${MUTED}"`)}</g>`), 0.48, 'rk');
+  o = wf.svg + o + rocket + fl.svg;
+  launch = picture(sky(W, H, 53), {
+    overlay: o, css: tl.css + wf.css + fl.css, panel: { x: 40, y: 34, w: 1120, h: 196, ascii: true, dim: 0.22 },
+    label: 'Launch: $ ./launch --next-project. Fueling to 100%, systems ok, liftoff! see you in orbit. An ASCII rocket flying through falling warp streaks.',
+  });
+}
+
+// ---------- toolbox, by role ----------
 let tool;
 {
+  // [icon slug or null, label, short text for logo-less tiles]
   const groups = [
-    ['languages/', [['typescript', 'typescript'], ['javascript', 'javascript'], ['python', 'python'], ['swift', 'swift'], ['openjdk', 'java'], ['kotlin', 'kotlin'], ['go', 'go'], ['dotnet', 'c#/.net'], ['gnubash', 'bash']]],
-    ['frontend+design/', [['react', 'react'], ['nextdotjs', 'next.js'], ['tailwindcss', 'tailwind'], ['threedotjs', 'three.js'], ['greensock', 'gsap'], ['html5', 'html5'], ['css', 'css'], ['figma', 'figma']]],
-    ['data+mobile+infra/', [['jupyter', 'jupyter'], ['pandas', 'pandas'], ['tensorflow', 'tensorflow'], ['fastapi', 'fastapi'], ['redis', 'redis'], ['mongodb', 'mongodb'], ['docker', 'docker'], ['unity', 'unity'], ['vercel', 'vercel'], ['git', 'git']]],
+    ['languages', [['typescript', 'typescript'], ['javascript', 'javascript'], ['python', 'python'], ['swift', 'swift'], ['go', 'go'], ['kotlin', 'kotlin'], ['java', 'java'], ['csharp', 'c#'], ['gnubash', 'bash'], ['latex', 'latex']]],
+    ['frontend', [['react', 'react'], ['nextdotjs', 'next.js'], ['vite', 'vite'], ['tailwindcss', 'tailwind'], ['shadcnui', 'shadcn/ui'], ['radixui', 'radix'], ['framer', 'motion'], ['greensock', 'gsap'], ['threedotjs', 'three.js'], ['reactquery', 'tanstack'], ['html5', 'html5'], ['css', 'css']]],
+    ['backend', [['gin', 'gin'], ['fastapi', 'fastapi'], ['postgresql', 'postgres'], ['mongodb', 'mongodb'], ['redis', 'redis'], ['firebase', 'firebase'], ['pocketbase', 'pocketbase'], ['jsonwebtokens', 'jwt'], ['googlecloud', 'gcp'], ['docker', 'docker']]],
+    ['ios+macos', [['xcode', 'xcode'], [null, 'swiftui', 'UI'], [null, 'uikit', 'UIK'], [null, 'appkit', 'AK'], [null, 'swiftdata', 'SD'], [null, 'cloudkit', 'CK'], [null, 'combine', 'CB'], [null, 'charts', 'CH'], ['apple', 'ios'], ['macos', 'macos']]],
+    ['mobile', [['android', 'android'], ['kotlin', 'kotlin'], ['expo', 'expo'], ['react', 'react native'], ['firebase', 'firebase']]],
+    ['data', [['jupyter', 'jupyter'], ['pandas', 'pandas'], ['numpy', 'numpy'], [null, 'matplotlib', 'plt'], ['scikitlearn', 'scikit-learn'], [null, 'xgboost', 'XGB']]],
+    ['ai+ml', [['tensorflow', 'tensorflow'], ['keras', 'keras'], ['opencv', 'opencv'], ['mediapipe', 'mediapipe'], [null, 'core ml', 'ML'], [null, 'vision', 'VN'], [null, 'apple fm', 'FM'], ['googlegemini', 'gemini'], ['claude', 'claude code'], [null, 'codex', '&gt;_']]],
+    ['game dev', [['unity', 'unity'], ['csharp', 'c#'], [null, 'spritekit', 'SK'], [null, 'gameplaykit', 'GK'], [null, 'gamekit', 'GC'], [null, 'shaders', 'FX']]],
+    ['tools', [['git', 'git'], ['github', 'github'], ['vercel', 'vercel'], ['figma', 'figma'], ['homebrew', 'homebrew'], ['ghostty', 'ghostty'], ['zsh', 'zsh']]],
   ];
-  const W = 1200, H = 520, x0 = 76, stepX = 104;
-  let o = frame(40, 34, 1120, 466, '~/toolbox');
-  o += typed('$ ls ~/toolbox', x0, 74, 0.4, ` font-size="20" fill="${BRIGHT}"`).svg;
-  let n = 0; const total = groups.reduce((a, g) => a + g[1].length, 0);
-  groups.forEach(([name, items], gi) => {
-    const gy = 120 + gi * 128;
-    o += `<text x="${x0}" y="${gy}" font-size="15" fill="${GREY}">${esc(name)}</text>`;
-    items.forEach(([slug, label], i) => {
-      const cx = x0 + 22 + i * stepX;
-      const delay = (n / total) * 9; n++;
-      o += `<g class="pl" style="animation-delay:${delay.toFixed(2)}s">` +
-        `<g fill="${SOFT}">${icon(slug, cx - 18, gy + 16, 36)}</g>` +
-        `<text x="${cx}" y="${gy + 74}" font-size="12.5" fill="${GREY}" text-anchor="middle">${esc(label)}</text></g>`;
+  const x0 = 76, stepX = 88, perRow = 12, rowH = 92, labelH = 30, gap = 14, W = 1200;
+  let y = 120, n = 0;
+  const total = groups.reduce((a, g) => a + g[1].length, 0);
+  let body = '';
+  for (const [name, items] of groups) {
+    body += `<text x="${x0}" y="${y}" font-size="15" fill="${GREY}">${esc(name)}/ <tspan fill="${MUTED}">(${items.length})</tspan></text>`;
+    items.forEach(([slug, label, abbr], i) => {
+      const r = Math.floor(i / perRow), cx = x0 + 22 + (i % perRow) * stepX, gy = y + 16 + r * rowH;
+      const delay = (n++ / total) * 12;
+      const art = slug
+        ? `<g fill="${SOFT}">${icon(slug, cx - 18, gy, 36)}</g>`
+        : `<rect x="${cx - 18}" y="${gy}" width="36" height="36" rx="7" fill="none" stroke="${SOFT}" stroke-width="2"/><text x="${cx}" y="${gy + 23}" font-size="${abbr.length > 2 ? 11.5 : 14}" font-weight="700" fill="${SOFT}" text-anchor="middle">${abbr}</text>`;
+      body += `<g class="pl" style="animation-delay:${delay.toFixed(2)}s">${art}<text x="${cx}" y="${gy + 56}" font-size="11.5" fill="${GREY}" text-anchor="middle">${esc(label)}</text></g>`;
     });
-  });
-  tool = picture(sky(W, H, 47), { overlay: o, panel: { x: 40, y: 34, w: 1120, h: 466, ascii: true, dim: 0.25 }, label: 'Toolbox. Languages: TypeScript, JavaScript, Python, Swift, Java, Kotlin, Go, C#/.NET, Bash. Frontend and design: React, Next.js, Tailwind CSS, Three.js, GSAP, HTML5, CSS, Figma. Data, mobile and infra: Jupyter, pandas, TensorFlow, FastAPI, Redis, MongoDB, Docker, Unity, Vercel, Git.' });
-}
-
-// ---------- latest ----------
-let latest;
-{
-  const W = 1200, H = 226, x = 76;
-  let o = frame(40, 34, 1120, 170, '~/latest.txt');
-  o += `<text x="${x}" y="74" font-size="17" fill="${GREY}">$ cat ~/latest.txt</text>`;
-  o += `<text x="${x}" y="116" font-size="28" font-weight="600" fill="${BRIGHT}">claude-ascii-space<tspan class="cur">_</tspan></text>`;
-  o += `<text x="${x}" y="148" font-size="17" fill="${SOFT}">the theme on this page, as a background mod for the claude desktop app</text>`;
-  o += `<text x="${x}" y="180" font-size="15" fill="${MUTED}">-&gt; github.com/Vallykrie/claude-ascii-space</text>`;
-  latest = picture(sky(W, H, 53, { hole: [1000, 113] }), {
-    overlay: o, panel: { x: 40, y: 34, w: 820, h: 170, ascii: true, dim: 0.22 },
-    label: 'Latest: claude-ascii-space, the theme on this page, as a background mod for the Claude desktop app.',
-  });
+    y += labelH + Math.ceil(items.length / perRow) * rowH + gap;
+  }
+  const H = y + 10, fh = H - 34 - 22;
+  const o = frame(40, 34, 1120, fh, '~/toolbox') + `<text x="${x0}" y="76" font-size="20" fill="${BRIGHT}">$ ls ~/toolbox --by-role<tspan class="cur">_</tspan></text>` + body;
+  const alt = 'Toolbox by role. ' + groups.map(([g, it]) => `${g}: ${it.map((t) => t[1]).join(', ')}`).join('. ') + '.';
+  tool = picture(sky(W, H, 47), { overlay: o, css: '.pl{animation-duration:12s}', panel: { x: 40, y: 34, w: 1120, h: fh, ascii: true, dim: 0.25 }, label: alt });
 }
 
 const out1 = picture(banner, { overlay: overlay(), panel: { ...P, ascii: true, dim: 0.2 }, label: "Hi, I'm Nathan. An ASCII space scene: a ringed planet, a black hole, a moon, twinkling stars and a comet." });
@@ -416,6 +542,6 @@ const fpanel = { x: 300, y: 32, w: 600, h: 54 };
 const fover = frame(fpanel.x, fpanel.y, fpanel.w, fpanel.h) + `<text x="600" y="66" text-anchor="middle" font-size="16" fill="#bfbdb6">still learning, still shipping · thanks for stopping by<tspan class="cur" fill="#ebe9e3">_</tspan></text>`;
 const out2 = picture(footer, { overlay: fover, panel: { ...fpanel, ascii: true, dim: 0.2 }, label: 'Still learning, still shipping. Thanks for stopping by.' });
 
-const OUT = { 'banner.svg': out1, 'footer.svg': out2, 'whoami.svg': who, 'toolbox.svg': tool, 'latest.svg': latest };
+const OUT = { 'banner.svg': out1, 'footer.svg': out2, 'whoami.svg': who, 'toolbox.svg': tool, 'launch.svg': launch };
 for (const [f, svg] of buttonSvgs) OUT[`btn-${f}.svg`] = svg;
 for (const [f, svg] of Object.entries(OUT)) { writeFileSync(new URL(`./${f}`, import.meta.url), svg); console.log(f.padEnd(18), svg.length, 'bytes'); }
