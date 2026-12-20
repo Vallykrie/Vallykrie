@@ -11,7 +11,7 @@
 
 <a href="https://github.com/Vallykrie?tab=repositories"><img src="./assets/toolbox.svg" width="100%" alt="Toolbox by role: languages, frontend, backend, iOS and macOS, mobile, data, AI and ML, game dev, and tools."  /></a>
 
-<a href="https://nathansudiara.com"><img src="./assets/launch.svg" width="100%" alt="Launch: $ ./launch --next-project. Fueling to 100%, systems ok, liftoff! see you in orbit. An ASCII rocket flying through falling warp streaks." /></a>
+<a href="https://nathansudiara.com"><img src="./assets/launch.svg" width="100%" alt="Launch: $ ./launch --next-project. Fueling to 100%, systems ok, liftoff! see you in orbit. An ASCII rocket cruising through speed streaks, its exhaust flickering." /></a>
 
 <a href="https://nathansudiara.com"><img src="./assets/footer.svg" width="100%" alt="Still learning, still shipping. Thanks for stopping by." /></a>
 

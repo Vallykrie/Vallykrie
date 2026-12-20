@@ -463,40 +463,81 @@ let launch;
   o += `<text${tl.attr(pEnd + 0.3, T - 0.3, true)} x="${x}" y="152" font-size="18" fill="${GREY}">systems   ........................ ok</text>`;
   o += `<g${tl.attr(pEnd + 0.9, T - 0.3, true)}><text x="${x}" y="194" font-size="22" font-weight="600" fill="${BRIGHT}">&gt; liftoff! see you in orbit</text><text class="cur" x="${x + 382}" y="194" font-size="22" fill="${BRIGHT}">_</text></g>`;
 
-  // warp streaks falling past the rocket (seamless loop: every star moves a whole number of passes)
+  // ---- a hand-drawn ASCII rocket cruising right, a flickering plume and speed streaks behind it ----
   const ROWS = Math.ceil(H / CH), S = { CW, CH, ROWS };
-  const top = 46, bot = 222, left = 790, right = 1146, rx0 = 908, rx1 = 1024, ry0 = 50, ry1 = 200;
-  const stars = Array.from({ length: 64 }, (_, i) => {
-    const h = mixr(i + 400, 17), g = mixr(h >>> 7, 3);
-    return { x: left + (right - left) * lo(h), u: hi(h), v: lo(g) < 0.55 ? 1 : 2, b: 0.35 + 0.6 * hi(g) };
+  const ART = [
+    "           __",
+    "           \\ `.",
+    "            \\  `.",
+    "     ________\\___`.________________",
+    "    /  ||  |                       ``--._",
+    "]==|   ||  |    .-.   .-.                ``-.",
+    "]==|   ||  |   ( o ) ( o )   V-01            >",
+    "]==|   ||  |    `-'   `-'                ..-'",
+    "    \\__||__|_/___,'________________..--''",
+    "            /  ,'",
+    "           /_,'",
+  ];
+  const AC = 82, AR = 4;                                    // art's first column and first row (y-down)
+  const key = (x, y) => `${Math.floor(x / CW)},${ROWS - 1 - Math.floor(y / CH)}`;
+  const mask = new Set();
+  // role of each glyph: portholes bright, engine bells dim, the rest is the hull outline
+  const role = (r, c) => (c < 3 ? 'eng' : r >= 5 && r <= 7 && c >= 15 && c <= 25 ? 'win' : r === 6 && c >= 29 && c <= 32 ? 'tag' : 'hull');
+  const COL = { hull: inkColor(0.86), win: inkColor(1), eng: inkColor(0.55), tag: inkColor(0.5) };
+  let art = '';
+  ART.forEach((line, r) => {
+    const y = ((AR + r) * CH + CH * 0.78).toFixed(1);
+    const first = line.search(/\S/), last = line.length - 1;
+    for (let c = first - 1; c <= last + 1; c++) mask.add(`${AC + c},${ROWS - 1 - (AR + r)}`);
+    for (const k of ['eng', 'hull', 'win', 'tag']) {
+      const only = [...line].map((ch, c) => (role(r, c) === k ? ch : ' ')).join('');
+      if (only.trim()) art += gridText(only, AC * CW, y, CW, ` fill="${COL[k]}"`);
+    }
   });
-  const NF = 14, warp = [];
-  for (let k = 0; k < NF; k++) {
+  // exhaust from the bells: hot core, flickering edges; frame k shifts the noise
+  const NX = AC * CW, NY = (AR + 6 + 0.5) * CH;
+  const box = { x0: 590, x1: NX - 2, y0: 48, y1: 222 };
+  function plume(x, y, cx, cy, k) {
+    const b = NX - x, d = y - NY;
+    if (b < 0) return null;
+    const w = 20 + 0.2 * b, ad = Math.abs(d);
+    if (ad > w) return null;
+    const core = 1 - ad / w, fl = noise(b * 0.05 - k * 1.7, d * 0.09 + k * 0.9);
+    const I = Math.exp(-b / 85) * (0.45 + 0.75 * fl) * (0.3 + 0.7 * core * core) * 1.3;
+    if (I < 0.1) return null;
+    return ramp(Math.min(1, I) + (lo(mixr(cx * 3 + k, cy)) - 0.5) * 0.12, 0.3 + 0.7 * Math.min(1, I));
+  }
+  const NF = 10, plumes = Array.from({ length: NF }, () => new Map());
+  for (let cy = Math.floor(box.y0 / CH); cy * CH < box.y1; cy++) for (let cx = Math.floor(box.x0 / CW); cx * CW < box.x1; cx++) {
+    const x = (cx + 0.5) * CW, y = (cy + 0.5) * CH, kk = key(x, y);
+    if (mask.has(kk)) continue;
+    for (let k = 0; k < NF; k++) { const p = plume(x, y, cx, cy, k); if (p) { plumes[k].set(kk, p); mask.add(kk); } }
+  }
+  const pl = frames(plumes.map((m) => rows(S, m)), 0.9, 'rk');
+  // speed streaks rushing left past the ship (seamless: whole passes per loop)
+  const SX0 = 590, SX1 = 1152, SEG = SX1 - SX0, NS = 14;
+  const stars = Array.from({ length: 46 }, (_, i) => { const h = mixr(i + 900, 23), g = mixr(h >>> 5, 11); return { y: 50 + 170 * lo(h), u: hi(h), v: lo(g) < 0.6 ? 1 : 2, b: 0.25 + 0.55 * hi(g) }; });
+  const streaks = [];
+  for (let k = 0; k < NS; k++) {
     const cells = new Map();
     for (const st of stars) {
-      const yy = top + (((st.u + (k / NF) * st.v) % 1) * (bot - top));
-      const cx = Math.floor(st.x / CW), cyDown = Math.floor(yy / CH);
-      const tail = st.v === 2 ? [[0, 11, st.b], [-1, 2, st.b * 0.6], [-2, 1, st.b * 0.35]] : [[0, 1, st.b * 0.8]];
-      for (const [dy, gl, ink] of tail) {
-        const yd = cyDown + dy, px = (cx + 0.5) * CW, py = (yd + 0.5) * CH;
-        if (py < top || py > bot) continue;
-        if (px > rx0 && px < rx1 && py > ry0 && py < ry1) continue;
-        cells.set(`${cx},${ROWS - 1 - yd}`, [gl, ink]);
+      const x0 = SX1 - ((st.u + (k / NS) * st.v) % 1) * SEG, len = st.v === 2 ? 4 : 1;
+      for (let j = 0; j < len; j++) {
+        const x = x0 + j * CW;
+        if (x < SX0 || x > SX1) continue;
+        const kk = key(x, st.y);
+        if (mask.has(kk)) continue;
+        cells.set(kk, [st.v === 2 ? (j === 0 ? 4 : 3) : 1, st.b * (1 - j * 0.25)]);
       }
     }
-    warp.push(rows(S, cells));
+    streaks.push(rows(S, cells));
   }
-  const wf = frames(warp, 1.4, 'wf');
-  // the rocket, drawn on an exact character grid
-  const body = ['    /\\    ', '   /  \\   ', '  |    |  ', '  | () |  ', '  |    |  ', '  |    |  ', ' /|    |\\ ', '/_|____|_\\'];
-  const flames = [['   \\/\\/   ', '    **    '], ['   /\\/\\   ', '    ++    '], ['   \\/\\/   ', '    ::    '], ['   /\\/\\   ', '    ..    ']];
-  const fw = 10.8, rx = 966 - 5 * fw, ry = 70, ls = 15;
-  let rocket = `<g font-size="18" fill="${SOFT}">` + body.map((l, i) => gridText(l, rx, ry + i * ls, fw)).join('') + '</g>';
-  const fl = frames(flames.map(([a, b]) => `<g font-size="18">${gridText(a, rx, ry + 8 * ls, fw, ` fill="${GREY}"`)}${gridText(b, rx, ry + 9 * ls, fw, ` fill="${MUTED}"`)}</g>`), 0.48, 'rk');
-  o = wf.svg + o + rocket + fl.svg;
+  const wf = frames(streaks, 2.8, 'wf');
+  pl.css += '.bob{animation:bob 3.2s ease-in-out infinite}@keyframes bob{0%,100%{transform:translateY(-2px)}50%{transform:translateY(2px)}}@media (prefers-reduced-motion:reduce){.bob{animation:none}}';
+  o = wf.svg + o + `<g class="bob">${pl.svg}${art}</g>`;
   launch = picture(sky(W, H, 53), {
-    overlay: o, css: tl.css + wf.css + fl.css, panel: { x: 40, y: 34, w: 1120, h: 196, ascii: true, dim: 0.22 },
-    label: 'Launch: $ ./launch --next-project. Fueling to 100%, systems ok, liftoff! see you in orbit. An ASCII rocket flying through falling warp streaks.',
+    overlay: o, css: tl.css + wf.css + pl.css, panel: { x: 40, y: 34, w: 1120, h: 196, ascii: true, dim: 0.22 },
+    label: 'Launch: $ ./launch --next-project. Fueling to 100%, systems ok, liftoff! see you in orbit. An ASCII rocket cruising through speed streaks, its exhaust flickering.',
   });
 }
 
